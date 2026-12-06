@@ -1,3 +1,3 @@
 # Trusted policy (read from the base revision). Optional parser packages declared here
 # are recognized as external dependencies; their contents are not analyzed.
-external_packages = ["tree_sitter", "tree_sitter_typescript", "tree_sitter_javascript", "tree_sitter_c_sharp", "tree_sitter_ruby"]
+external_packages = ["tree_sitter", "tree_sitter_typescript", "tree_sitter_javascript", "tree_sitter_c_sharp", "tree_sitter_ruby", "tree_sitter_swift", "tree_sitter_bash", "tree_sitter_sql"]
