@@ -267,8 +267,8 @@ def run_language(
 # visible gap and the file keeps its unsupported_language receipt.
 # ---------------------------------------------------------------------------
 
-WORKER_GRAMMAR_DIGEST = "2c885b963c65e6223b9d3dc1a41c22d99be40b9d16c9af4e6e44b3b5d3964711"
-WORKER_EXECUTABLE_DIGEST = "39cb57f1f92c7c1caa7057ec52a0d7faa2b5068c4694d60f9cbf5abae7b1aa78"
+WORKER_GRAMMAR_DIGEST = "519b0de91e6e56cf4c9a48274678edbc9cf09e445fb2a5cbb87a54253f1a27e6"
+WORKER_EXECUTABLE_DIGEST = "7ebfa8b8091913844c2afc5240d8de8766b21db90707585b11f1deb185892254"
 WORKER_RELATIVE = ("workers", "tree_sitter", "worker.py")
 # Language id per source suffix; must match LANGUAGE_BY_SUFFIX in the worker.
 LANGUAGE_BY_SUFFIX: dict[str, str] = {
@@ -280,6 +280,10 @@ LANGUAGE_BY_SUFFIX: dict[str, str] = {
     ".cjs": "javascript_typescript",
     ".cs": "csharp",
     ".rb": "ruby",
+    ".swift": "swift",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".sql": "sql",
 }
 
 

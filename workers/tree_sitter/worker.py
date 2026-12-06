@@ -1,6 +1,6 @@
 """Optional tree-sitter syntax worker (E04 protocol v1).
 
-Covers TypeScript, TSX, JavaScript (JS/TS grammars), C# and Ruby. Reads one JSON
+Covers TypeScript, TSX, JavaScript (JS/TS grammars), C#, Ruby, Swift, Bash and SQL. Reads one JSON
 request on stdin and writes one JSON result on stdout. It parses bytes statically
 and never executes, imports or builds reviewed source.
 
@@ -26,6 +26,9 @@ PINS = (
     "tree-sitter-javascript==0.25.0",
     "tree-sitter-c-sharp==0.24.0",
     "tree-sitter-ruby==0.23.1",
+    "tree-sitter-swift==0.7.4",
+    "tree-sitter-bash==0.25.1",
+    "tree-sitter-sql==0.3.13",
 )
 # Grammar identity: changing any pin changes this digest. The registry pins it.
 GRAMMAR_DIGEST = hashlib.sha256("\n".join(PINS).encode("utf-8")).hexdigest()
@@ -39,6 +42,10 @@ LANGUAGE_BY_SUFFIX = {
     ".cjs": "javascript_typescript",
     ".cs": "csharp",
     ".rb": "ruby",
+    ".swift": "swift",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".sql": "sql",
 }
 
 TS_DECLARATIONS = {
@@ -64,6 +71,10 @@ CS_CONTAINERS = {"namespace_declaration", "file_scoped_namespace_declaration", "
 RB_DECLARATIONS = {"class": "class", "module": "module", "method": "method", "singleton_method": "method"}
 RB_IMPORT_CALLS = {"require", "require_relative", "load"}
 RB_CONTAINERS = {"body_statement"}
+SWIFT_DECLARATIONS = {"class_declaration": None, "protocol_declaration": "protocol", "function_declaration": "function"}
+SWIFT_CONTAINERS = {"class_body", "protocol_body", "source_file"}
+SH_IMPORT_COMMANDS = {"source", "."}
+SQL_CREATE_PREFIX = "create_"
 
 
 def _text(node) -> str:
@@ -96,6 +107,18 @@ def _language_objects(language: str):
         import tree_sitter_ruby as rb
 
         return ts.Language(rb.language())
+    if language == "swift":
+        import tree_sitter_swift as sw
+
+        return ts.Language(sw.language())
+    if language == "bash":
+        import tree_sitter_bash as sh
+
+        return ts.Language(sh.language())
+    if language == "sql":
+        import tree_sitter_sql as sq
+
+        return ts.Language(sq.language())
     raise ValueError("unknown language")
 
 
@@ -183,6 +206,64 @@ def _rb_walk(path: str, node, container: str | None, out: list[dict[str, object]
             _rb_walk(path, child, container, out)
 
 
+def _swift_walk(path: str, node, container: str | None, out: list[dict[str, object]]) -> None:
+    for child in node.children:
+        if not child.is_named:
+            continue
+        if child.type == "import_declaration":
+            out.append(_fact(path, "import", child, _text(child.named_children[-1]) if child.named_children else None,
+                             container=container))
+        elif child.type in SWIFT_DECLARATIONS:
+            name_node = child.child_by_field_name("name")
+            name = _text(name_node) or None
+            kind = SWIFT_DECLARATIONS[child.type]
+            if kind is None:  # class, struct, enum or extension share one node type; keep the keyword
+                keyword = child.children[0].type if child.children else "class"
+                kind = keyword if keyword in {"class", "struct", "enum", "extension", "actor"} else "class"
+            out.append(_fact(path, kind, child, name, container=container))
+            if child.type == "class_declaration" or child.type == "protocol_declaration":
+                _swift_walk(path, child, name, out)
+        elif child.type in SWIFT_CONTAINERS:
+            _swift_walk(path, child, container, out)
+
+
+def _sh_walk(path: str, node, out: list[dict[str, object]]) -> None:
+    for child in node.children:
+        if not child.is_named:
+            continue
+        if child.type == "function_definition":
+            name = _text(child.child_by_field_name("name")) or None
+            out.append(_fact(path, "function", child, name))
+        elif child.type == "command":
+            command = child.child_by_field_name("name")
+            if command is not None and _text(command) in SH_IMPORT_COMMANDS:
+                arguments = [c for c in child.named_children if c.type in {"word", "string", "raw_string"}]
+                target = _text(arguments[0]) if arguments else None
+                out.append(_fact(path, "import", child, target))
+        elif child.type in {"program", "compound_statement"}:
+            _sh_walk(path, child, out)
+
+
+def _sql_walk(path: str, node, out: list[dict[str, object]]) -> None:
+    for child in node.children:
+        if child.type == "statement":
+            for stmt in child.named_children:
+                if stmt.type.startswith(SQL_CREATE_PREFIX):
+                    kind = stmt.type[len(SQL_CREATE_PREFIX):]
+                    ref = next((n for n in _descendants(stmt) if n.type == "object_reference"), None)
+                    out.append(_fact(path, kind, stmt, _text(ref) or None))
+        elif child.type == "program":
+            _sql_walk(path, child, out)
+
+
+def _descendants(node):
+    stack = list(node.children)
+    while stack:
+        current = stack.pop(0)
+        yield current
+        stack.extend(current.children)
+
+
 def _facts_for(path: str, root) -> list[dict[str, object]]:
     suffix = PurePosixPath(path).suffix.lower()
     language = LANGUAGE_BY_SUFFIX[suffix]
@@ -191,8 +272,14 @@ def _facts_for(path: str, root) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
     if language == "csharp":
         _cs_walk(path, root, None, out)
-    else:
+    elif language == "ruby":
         _rb_walk(path, root, None, out)
+    elif language == "swift":
+        _swift_walk(path, root, None, out)
+    elif language == "bash":
+        _sh_walk(path, root, out)
+    else:
+        _sql_walk(path, root, out)
     return out
 
 
