@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -254,3 +255,36 @@ def run_language(
         return validate_worker_result(request, gap)
 
     return validate_worker_result(request, raw)
+
+
+# ---------------------------------------------------------------------------
+# Trusted in-code registry for the TypeScript/JavaScript syntax worker.
+#
+# The worker source is reviewed code. Its executable and grammar digests are
+# pinned here, so changing workers/tree_sitter/worker.py or its parser pins
+# requires an explicit update to these constants. If the worker, its
+# interpreter or its parser packages are unavailable, the capability is a
+# visible gap and the file keeps its unsupported_language receipt.
+# ---------------------------------------------------------------------------
+
+TS_JS_LANGUAGE = "javascript_typescript"
+TS_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+TS_JS_GRAMMAR_DIGEST = "97315a1a5ec44c3a217ddc74077a02245f09e489dd1b67acfaef21311d4ac2a6"
+TS_JS_EXECUTABLE_DIGEST = "9d5d44965b714a7f63b9eefed08762fb5b7743a4277efcda967b6b914e9601e1"
+TS_JS_WORKER_RELATIVE = ("workers", "tree_sitter", "worker.py")
+
+
+def trusted_ts_js_registry() -> LanguageRegistry:
+    """Return the operator-owned registry holding the pinned TS/JS syntax worker."""
+    root = Path(__file__).resolve().parents[2]
+    worker = root.joinpath(*TS_JS_WORKER_RELATIVE)
+    entry = LanguageRegistryEntry(
+        language=TS_JS_LANGUAGE,
+        capability="syntax",
+        executable_argv=(sys.executable, str(worker)),
+        executable_digest=TS_JS_EXECUTABLE_DIGEST,
+        grammar_digest=TS_JS_GRAMMAR_DIGEST,
+        allowed_environment=(("PYTHONNOUSERSITE", "1"), ("PYTHONDONTWRITEBYTECODE", "1")),
+        worker_cwd=str(root),
+    )
+    return LanguageRegistry(entries=(entry,))
