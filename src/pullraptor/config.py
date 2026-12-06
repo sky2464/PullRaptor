@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import math
+import re
 from dataclasses import fields
 from typing import Any
 import tomllib
@@ -11,6 +12,7 @@ import tomllib
 from pullraptor.models import Config
 
 ALLOWED_CONFIG_KEYS = {item.name for item in fields(Config)}
+_MODULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def matches_path(path: str, patterns: tuple[str, ...]) -> bool:
@@ -44,6 +46,12 @@ def _check_ci_weakening(base_vals: dict[str, Any], override_vals: dict[str, Any]
                     f"CI override cannot weaken threshold for {key}: {override_vals[key]} < {base_val}"
                 )
 
+    if "external_packages" in override_vals:
+        # A CI override may not add declared externals: each one suppresses an import diagnostic.
+        extra = set(override_vals["external_packages"]) - set(base_vals.get("external_packages", ()))
+        if extra:
+            raise ValueError(f"CI override cannot add external_packages: {sorted(extra)}")
+
     if "path_exclude" in override_vals and override_vals["path_exclude"]:
         base_exclude = set(base_vals.get("path_exclude", ()))
         override_exclude = set(override_vals["path_exclude"])
@@ -66,6 +74,10 @@ def _validate_values(values: dict[str, Any]) -> None:
         if name in {"path_include", "path_exclude", "source_suffixes"}:
             if not isinstance(value, (tuple, list)) or any(not isinstance(item, str) or not item for item in value):
                 raise ValueError(f"{name} must be a list of nonempty strings")
+        elif name == "external_packages":
+            if not isinstance(value, (tuple, list)) or any(
+                    not isinstance(item, str) or not _MODULE_NAME.fullmatch(item) for item in value):
+                raise ValueError("external_packages must be a list of top-level module names")
         elif name == "profile":
             if value not in {"structural", "diff"}:
                 raise ValueError("profile must be structural or diff")
@@ -124,7 +136,7 @@ def load_config(
         _check_ci_weakening(base_vals, overrides)
 
     # Convert list values to immutable tuples
-    for list_key in ("path_include", "path_exclude", "source_suffixes"):
+    for list_key in ("path_include", "path_exclude", "source_suffixes", "external_packages"):
         if list_key in effective_vals:
             effective_vals[list_key] = tuple(effective_vals[list_key])
 
