@@ -258,7 +258,7 @@ def run_language(
 
 
 # ---------------------------------------------------------------------------
-# Trusted in-code registry for the TypeScript/JavaScript syntax worker.
+# Trusted in-code registry for the tree-sitter syntax worker.
 #
 # The worker source is reviewed code. Its executable and grammar digests are
 # pinned here, so changing workers/tree_sitter/worker.py or its parser pins
@@ -267,24 +267,37 @@ def run_language(
 # visible gap and the file keeps its unsupported_language receipt.
 # ---------------------------------------------------------------------------
 
-TS_JS_LANGUAGE = "javascript_typescript"
-TS_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
-TS_JS_GRAMMAR_DIGEST = "97315a1a5ec44c3a217ddc74077a02245f09e489dd1b67acfaef21311d4ac2a6"
-TS_JS_EXECUTABLE_DIGEST = "9d5d44965b714a7f63b9eefed08762fb5b7743a4277efcda967b6b914e9601e1"
-TS_JS_WORKER_RELATIVE = ("workers", "tree_sitter", "worker.py")
+WORKER_GRAMMAR_DIGEST = "2c885b963c65e6223b9d3dc1a41c22d99be40b9d16c9af4e6e44b3b5d3964711"
+WORKER_EXECUTABLE_DIGEST = "39cb57f1f92c7c1caa7057ec52a0d7faa2b5068c4694d60f9cbf5abae7b1aa78"
+WORKER_RELATIVE = ("workers", "tree_sitter", "worker.py")
+# Language id per source suffix; must match LANGUAGE_BY_SUFFIX in the worker.
+LANGUAGE_BY_SUFFIX: dict[str, str] = {
+    ".ts": "javascript_typescript",
+    ".tsx": "javascript_typescript",
+    ".js": "javascript_typescript",
+    ".jsx": "javascript_typescript",
+    ".mjs": "javascript_typescript",
+    ".cjs": "javascript_typescript",
+    ".cs": "csharp",
+    ".rb": "ruby",
+}
 
 
-def trusted_ts_js_registry() -> LanguageRegistry:
-    """Return the operator-owned registry holding the pinned TS/JS syntax worker."""
+def trusted_syntax_registry() -> LanguageRegistry:
+    """Return the operator-owned registry holding the pinned syntax worker for each language."""
     root = Path(__file__).resolve().parents[2]
-    worker = root.joinpath(*TS_JS_WORKER_RELATIVE)
-    entry = LanguageRegistryEntry(
-        language=TS_JS_LANGUAGE,
-        capability="syntax",
-        executable_argv=(sys.executable, str(worker)),
-        executable_digest=TS_JS_EXECUTABLE_DIGEST,
-        grammar_digest=TS_JS_GRAMMAR_DIGEST,
-        allowed_environment=(("PYTHONNOUSERSITE", "1"), ("PYTHONDONTWRITEBYTECODE", "1")),
-        worker_cwd=str(root),
+    worker = root.joinpath(*WORKER_RELATIVE)
+    languages = sorted(set(LANGUAGE_BY_SUFFIX.values()))
+    entries = tuple(
+        LanguageRegistryEntry(
+            language=language,
+            capability="syntax",
+            executable_argv=(sys.executable, str(worker)),
+            executable_digest=WORKER_EXECUTABLE_DIGEST,
+            grammar_digest=WORKER_GRAMMAR_DIGEST,
+            allowed_environment=(("PYTHONNOUSERSITE", "1"), ("PYTHONDONTWRITEBYTECODE", "1")),
+            worker_cwd=str(root),
+        )
+        for language in languages
     )
-    return LanguageRegistry(entries=(entry,))
+    return LanguageRegistry(entries=entries)

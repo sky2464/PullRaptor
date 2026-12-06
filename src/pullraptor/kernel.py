@@ -36,13 +36,12 @@ from pullraptor.models import (
     import_scope_key,
 )
 from pullraptor.language_workers import (
-    TS_JS_GRAMMAR_DIGEST,
-    TS_JS_LANGUAGE,
-    TS_JS_SUFFIXES,
+    LANGUAGE_BY_SUFFIX,
+    WORKER_GRAMMAR_DIGEST,
     LanguageRequest,
     LanguageRegistry,
     run_language,
-    trusted_ts_js_registry,
+    trusted_syntax_registry,
 )
 from pullraptor.parser_worker import EXTRACTOR_DIGEST
 from pullraptor.python_facts import bind_facts, extract_python, resolve_context
@@ -359,35 +358,43 @@ def review(
                     cause="unresolved_import" if lookup["kind"] == "unresolved" else "ambiguous_import",
                     recovery="Prepare or disambiguate the requested repository context"))
 
-    # TypeScript/JavaScript syntax via the pinned optional worker. A side is
-    # complete only when the coordinator validates the worker's receipt for that
-    # path; any other outcome keeps the unsupported_language gap below.
+    # Syntax via the pinned optional worker (TypeScript/JavaScript, C#, Ruby). A side is
+    # complete only when the coordinator validates the worker's receipt for that path;
+    # any other outcome keeps the unsupported_language gap below.
     syntax_completed: set[tuple[str, str]] = set()
-    ts_changes = [chg for chg in chgs if chg.path and chg.path.endswith(TS_JS_SUFFIXES)]
-    if ts_changes:
-        ts_registry = trusted_ts_js_registry()
+    syntax_changes = [
+        chg for chg in chgs
+        if chg.path and Path(chg.path).suffix.lower() in LANGUAGE_BY_SUFFIX
+        and chg.path.endswith(config.source_suffixes)
+    ]
+    if syntax_changes:
+        syntax_registry = trusted_syntax_registry()
         for side, attr in (("base", "base_blob"), ("head", "head_blob")):
-            pending = [(chg, getattr(chg, attr)) for chg in ts_changes if getattr(chg, attr) is not None]
-            if not pending or deadline.is_work_exhausted():
-                continue
-            try:
-                sources = tuple((chg.path, read_blob(repo, blob.blob_oid, effective_limits, deadline))
-                                for chg, blob in pending)
-            except Exception:
-                continue
-            request = LanguageRequest(
-                contract_digest=policy_digest,
-                scope_keys=tuple(chg.path for chg, _ in pending),
-                language=TS_JS_LANGUAGE,
-                grammar_digest=TS_JS_GRAMMAR_DIGEST,
-                capability="syntax",
-                source_blobs=sources,
-            )
-            result = run_language(request, registry=ts_registry, limits=effective_limits, deadline=deadline)
-            done = set(result.completed_keys)
-            for chg, _ in pending:
-                if chg.path in done:
-                    syntax_completed.add((side, chg.path))
+            for language in sorted({LANGUAGE_BY_SUFFIX[Path(c.path).suffix.lower()] for c in syntax_changes}):
+                pending = [
+                    (chg, getattr(chg, attr)) for chg in syntax_changes
+                    if LANGUAGE_BY_SUFFIX[Path(chg.path).suffix.lower()] == language and getattr(chg, attr) is not None
+                ]
+                if not pending or deadline.is_work_exhausted():
+                    continue
+                try:
+                    sources = tuple((chg.path, read_blob(repo, blob.blob_oid, effective_limits, deadline))
+                                    for chg, blob in pending)
+                except Exception:
+                    continue
+                request = LanguageRequest(
+                    contract_digest=policy_digest,
+                    scope_keys=tuple(chg.path for chg, _ in pending),
+                    language=language,
+                    grammar_digest=WORKER_GRAMMAR_DIGEST,
+                    capability="syntax",
+                    source_blobs=sources,
+                )
+                result = run_language(request, registry=syntax_registry, limits=effective_limits, deadline=deadline)
+                done = set(result.completed_keys)
+                for chg, _ in pending:
+                    if chg.path in done:
+                        syntax_completed.add((side, chg.path))
 
     # Every changed known source language remains requested on both present
     # sides. Unsupported structural capability cannot vanish from the contract.

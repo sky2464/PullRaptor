@@ -1,10 +1,13 @@
-"""Optional tree-sitter syntax worker for TypeScript, TSX and JavaScript (E04 protocol v1).
+"""Optional tree-sitter syntax worker (E04 protocol v1).
 
-Reads one JSON request on stdin and writes one JSON result on stdout. It parses
-bytes statically and never executes, imports or builds reviewed source.
-Facts are limited to the `syntax` capability: top-level declarations and imports,
-with byte spans. A file whose parse tree contains errors is reported as an
-unsupported syntax gap and is not listed as completed.
+Covers TypeScript, TSX, JavaScript (JS/TS grammars), C# and Ruby. Reads one JSON
+request on stdin and writes one JSON result on stdout. It parses bytes statically
+and never executes, imports or builds reviewed source.
+
+Facts are limited to the `syntax` capability: declarations and imports with byte
+spans. A file whose parse tree contains errors is an unsupported syntax gap and is
+never listed as completed. Facts describe syntax only; they are not evaluated
+semantic claims.
 """
 
 from __future__ import annotations
@@ -21,12 +24,24 @@ PINS = (
     "tree-sitter==0.25.1",
     "tree-sitter-typescript==0.23.2",
     "tree-sitter-javascript==0.25.0",
+    "tree-sitter-c-sharp==0.24.0",
+    "tree-sitter-ruby==0.23.1",
 )
-# Grammar identity: changing any pin changes the digest the registry must match.
-# The executable's own digest is checked separately by the operator registry.
+# Grammar identity: changing any pin changes this digest. The registry pins it.
 GRAMMAR_DIGEST = hashlib.sha256("\n".join(PINS).encode("utf-8")).hexdigest()
 
-DECLARATIONS = {
+LANGUAGE_BY_SUFFIX = {
+    ".ts": "javascript_typescript",
+    ".tsx": "javascript_typescript",
+    ".js": "javascript_typescript",
+    ".jsx": "javascript_typescript",
+    ".mjs": "javascript_typescript",
+    ".cjs": "javascript_typescript",
+    ".cs": "csharp",
+    ".rb": "ruby",
+}
+
+TS_DECLARATIONS = {
     "function_declaration": "function",
     "generator_function_declaration": "function",
     "class_declaration": "class",
@@ -37,64 +52,148 @@ DECLARATIONS = {
     "lexical_declaration": "variable",
     "variable_declaration": "variable",
 }
-IMPORT_KINDS = {"import_statement": "import"}
-EXPORT_KIND = "export_statement"
+CS_DECLARATIONS = {
+    "class_declaration": "class",
+    "struct_declaration": "struct",
+    "interface_declaration": "interface",
+    "enum_declaration": "enum",
+    "record_declaration": "record",
+    "method_declaration": "method",
+}
+CS_CONTAINERS = {"namespace_declaration", "file_scoped_namespace_declaration", "declaration_list"}
+RB_DECLARATIONS = {"class": "class", "module": "module", "method": "method", "singleton_method": "method"}
+RB_IMPORT_CALLS = {"require", "require_relative", "load"}
+RB_CONTAINERS = {"body_statement"}
+
+
+def _text(node) -> str:
+    return node.text.decode("utf-8", "replace") if node is not None else ""
+
+
+def _fact(path: str, kind: str, node, name: str | None, **extra: object) -> dict[str, object]:
+    fact: dict[str, object] = {
+        "capability": CAPABILITY,
+        "path": path,
+        "kind": kind,
+        "name": name,
+        "start_byte": node.start_byte,
+        "end_byte": node.end_byte,
+    }
+    fact.update(extra)
+    return fact
+
+
+def _language_objects(language: str):
+    import tree_sitter as ts
+
+    if language == "javascript_typescript":
+        return None  # resolved per suffix below
+    if language == "csharp":
+        import tree_sitter_c_sharp as cs
+
+        return ts.Language(cs.language())
+    if language == "ruby":
+        import tree_sitter_ruby as rb
+
+        return ts.Language(rb.language())
+    raise ValueError("unknown language")
 
 
 def _grammar_for(path: str):
-    """Pick the grammar by file suffix; returns None for unsupported suffixes."""
+    """Return a tree-sitter Language for the path suffix, or None if unsupported."""
     import tree_sitter as ts
-    import tree_sitter_javascript as tjs
-    import tree_sitter_typescript as tts
 
     suffix = PurePosixPath(path).suffix.lower()
-    if suffix == ".ts":
-        return ts.Language(tts.language_typescript())
-    if suffix == ".tsx":
-        return ts.Language(tts.language_tsx())
-    if suffix in {".js", ".jsx", ".mjs", ".cjs"}:
+    language = LANGUAGE_BY_SUFFIX.get(suffix)
+    if language is None:
+        return None
+    if language == "javascript_typescript":
+        import tree_sitter_javascript as tjs
+        import tree_sitter_typescript as tts
+
+        if suffix == ".ts":
+            return ts.Language(tts.language_typescript())
+        if suffix == ".tsx":
+            return ts.Language(tts.language_tsx())
         return ts.Language(tjs.language())
-    return None
+    return _language_objects(language)
 
 
-def _top_level_facts(path: str, root) -> list[dict[str, object]]:
+def _ts_facts(path: str, root) -> list[dict[str, object]]:
     facts: list[dict[str, object]] = []
-
-    def _record(kind: str, node, name: str | None, exported: bool) -> None:
-        facts.append({
-            "capability": CAPABILITY,
-            "path": path,
-            "kind": kind,
-            "name": name,
-            "exported": exported,
-            "start_byte": node.start_byte,
-            "end_byte": node.end_byte,
-        })
-
     for node in root.children:
-        target = node
-        exported = False
-        if node.type == EXPORT_KIND:
+        target, exported = node, False
+        if node.type == "export_statement":
             exported = True
             declaration = node.child_by_field_name("declaration")
             if declaration is None:
-                _record("export", node, None, exported)
+                facts.append(_fact(path, "export", node, None, exported=True))
                 continue
             target = declaration
-        if target.type in IMPORT_KINDS:
-            _record(IMPORT_KINDS[target.type], target, None, False)
-        elif target.type in DECLARATIONS:
-            kind = DECLARATIONS[target.type]
+        if target.type == "import_statement":
+            facts.append(_fact(path, "import", target, None, exported=False))
+        elif target.type in TS_DECLARATIONS:
+            kind = TS_DECLARATIONS[target.type]
             if target.type in {"lexical_declaration", "variable_declaration"}:
                 for child in target.children:
-                    name_node = child.child_by_field_name("name") if child.type == "variable_declarator" else None
-                    if name_node is not None:
-                        _record(kind, target, name_node.text.decode("utf-8", "replace"), exported)
+                    if child.type == "variable_declarator" and child.child_by_field_name("name") is not None:
+                        facts.append(_fact(path, kind, target, _text(child.child_by_field_name("name")), exported=exported))
             else:
-                name_node = target.child_by_field_name("name")
-                name = name_node.text.decode("utf-8", "replace") if name_node is not None else None
-                _record(kind, target, name, exported)
+                facts.append(_fact(path, kind, target, _text(target.child_by_field_name("name")) or None, exported=exported))
     return facts
+
+
+def _cs_walk(path: str, node, container: str | None, out: list[dict[str, object]]) -> None:
+    for child in node.children:
+        if child.type == "using_directive":
+            named = [c for c in child.named_children if c.type in {"identifier", "qualified_name"}]
+            out.append(_fact(path, "import", child, _text(named[0]) if named else None, container=container))
+        elif child.type in CS_DECLARATIONS:
+            name = _text(child.child_by_field_name("name")) or None
+            out.append(_fact(path, CS_DECLARATIONS[child.type], child, name, container=container))
+            body = child.child_by_field_name("body")
+            if body is not None and child.type != "method_declaration":
+                _cs_walk(path, body, name, out)
+        elif child.type in CS_CONTAINERS:
+            _cs_walk(path, child, container, out)
+
+
+def _rb_walk(path: str, node, container: str | None, out: list[dict[str, object]]) -> None:
+    for child in node.children:
+        if not child.is_named:
+            continue  # keyword tokens such as `class` share node type names with declarations
+        if child.type == "call":
+            method = child.child_by_field_name("method") or (child.named_children[0] if child.named_children else None)
+            if method is not None and _text(method) in RB_IMPORT_CALLS and container is None:
+                arguments = child.child_by_field_name("arguments")
+                target = None
+                if arguments is not None:
+                    first = next((c for c in arguments.named_children), None)
+                    if first is not None and first.type == "string":
+                        content = next((c for c in first.named_children if c.type == "string_content"), None)
+                        target = _text(content) or None
+                out.append(_fact(path, "import", child, target, container=container))
+        elif child.type in RB_DECLARATIONS:
+            name_node = child.child_by_field_name("name")
+            name = _text(name_node) or None
+            out.append(_fact(path, RB_DECLARATIONS[child.type], child, name, container=container))
+            if child.type in {"class", "module"}:
+                _rb_walk(path, child, name, out)
+        elif child.type in RB_CONTAINERS or child.type == "program":
+            _rb_walk(path, child, container, out)
+
+
+def _facts_for(path: str, root) -> list[dict[str, object]]:
+    suffix = PurePosixPath(path).suffix.lower()
+    language = LANGUAGE_BY_SUFFIX[suffix]
+    if language == "javascript_typescript":
+        return _ts_facts(path, root)
+    out: list[dict[str, object]] = []
+    if language == "csharp":
+        _cs_walk(path, root, None, out)
+    else:
+        _rb_walk(path, root, None, out)
+    return out
 
 
 def _result_for_key(key: str, source: bytes) -> tuple[bool, list[dict[str, object]], str | None]:
@@ -104,11 +203,10 @@ def _result_for_key(key: str, source: bytes) -> tuple[bool, list[dict[str, objec
     language = _grammar_for(key)
     if language is None:
         return False, [], "unsupported_suffix"
-    parser = ts.Parser(language)
-    tree = parser.parse(source)
+    tree = ts.Parser(language).parse(source)
     if tree.root_node.has_error:
         return False, [], "syntax_error"
-    return True, _top_level_facts(key, tree.root_node), None
+    return True, _facts_for(key, tree.root_node), None
 
 
 def run(raw: bytes) -> dict[str, object]:
