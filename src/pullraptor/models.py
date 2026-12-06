@@ -338,6 +338,7 @@ class Config:
         ".cs", ".c", ".h", ".cpp", ".hpp", ".cc", ".php", ".rb", ".swift",
         ".kt", ".kts", ".scala", ".sh", ".sql"
     )
+    external_packages: tuple[str, ...] = ()
     use_cache: bool = True
     cache_dir: str | None = None
     max_cache_bytes: int = 268_435_456

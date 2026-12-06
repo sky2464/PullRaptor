@@ -206,8 +206,14 @@ def bind_facts(
 def resolve_context(
     facts: tuple[BoundFacts, ...],
     manifest: Snapshot,
+    declared_external: frozenset[str] = frozenset(),
 ) -> tuple[tuple[ResolvedFacts, ...], tuple[Diagnostic, ...]]:
-    """Conservatively resolve imports and symbols against current full manifest and stdlib."""
+    """Conservatively resolve imports and symbols against current full manifest and stdlib.
+
+    `declared_external` holds top-level module names declared by the trusted base policy
+    (`external_packages`). Such imports are recorded as `declared_external`: their contents
+    are outside the repository and are not analyzed, so no unresolved-import diagnostic is raised.
+    """
     py_blobs = [b.path for b in manifest.blobs if b.path and b.path.endswith(".py")]
     stdlib_modules = getattr(sys, "stdlib_module_names", set())
 
@@ -270,6 +276,13 @@ def resolve_context(
                     "raw": raw_mod,
                     "canonical": canonical,
                     "kind": "stdlib",
+                    "target_path": None,
+                })
+            elif canonical.split(".")[0] in declared_external:
+                resolved_imports.append({
+                    "raw": raw_mod,
+                    "canonical": canonical,
+                    "kind": "declared_external",
                     "target_path": None,
                 })
             else:

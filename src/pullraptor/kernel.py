@@ -321,12 +321,13 @@ def review(
                 continue
             bound_facts.append(bound)
             receipts_list.append(CoverageReceipt(key, policy_digest, "python_patterns", "complete"))
-            current, _ = resolve_context((bound,), snapshot)
+            current, _ = resolve_context((bound,), snapshot, frozenset(config.external_packages))
             queue.extend(sorted({item["target_path"] for item in current[0].resolved_imports
                                  if item.get("kind") == "repo" and item.get("target_path")} - visited))
 
-    head_resolved, head_res_diags = resolve_context(tuple(head_bound_facts), head_snap)
-    base_resolved, base_res_diags = resolve_context(tuple(base_bound_facts), base_snap)
+    declared_external = frozenset(config.external_packages)
+    head_resolved, head_res_diags = resolve_context(tuple(head_bound_facts), head_snap, declared_external)
+    base_resolved, base_res_diags = resolve_context(tuple(base_bound_facts), base_snap, declared_external)
     all_diagnostics.extend(base_res_diags + head_res_diags)
 
     # Lookup identity contains source/module/level, not diagnostic prose or an
