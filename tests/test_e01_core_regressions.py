@@ -18,7 +18,10 @@ class CoreRegressionTests(unittest.TestCase):
         repo = make_repo({'app.js': b'const x = 1;\n'})
         self.addCleanup(repo.cleanup)
         head = repo.commit({'app.js': b'const x = 2;\n'})
-        value, _, _ = review(repo.root, repo.commit_ids[0], head, exact_base=True, use_cache=False)
+        # Pin the no-worker path: with the syntax worker unavailable, JS stays an explicit gap.
+        from pullraptor.language_workers import LanguageRegistry
+        with patch('pullraptor.kernel.trusted_syntax_registry', return_value=LanguageRegistry(entries=())):
+            value, _, _ = review(repo.root, repo.commit_ids[0], head, exact_base=True, use_cache=False)
         self.assertEqual(value.execution['exit_code'], 2)
         required = [item for item in value.contract.expected_scope if item.path == 'app.js']
         self.assertTrue(required)

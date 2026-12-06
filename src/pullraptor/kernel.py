@@ -35,7 +35,14 @@ from pullraptor.models import (
     file_scope_key,
     import_scope_key,
 )
-from pullraptor.language_workers import LanguageRegistry
+from pullraptor.language_workers import (
+    LANGUAGE_BY_SUFFIX,
+    WORKER_GRAMMAR_DIGEST,
+    LanguageRequest,
+    LanguageRegistry,
+    run_language,
+    trusted_syntax_registry,
+)
 from pullraptor.parser_worker import EXTRACTOR_DIGEST
 from pullraptor.python_facts import bind_facts, extract_python, resolve_context
 from pullraptor.python_ir import BoundStatementIR
@@ -351,6 +358,44 @@ def review(
                     cause="unresolved_import" if lookup["kind"] == "unresolved" else "ambiguous_import",
                     recovery="Prepare or disambiguate the requested repository context"))
 
+    # Syntax via the pinned optional worker (TypeScript/JavaScript, C#, Ruby). A side is
+    # complete only when the coordinator validates the worker's receipt for that path;
+    # any other outcome keeps the unsupported_language gap below.
+    syntax_completed: set[tuple[str, str]] = set()
+    syntax_changes = [
+        chg for chg in chgs
+        if chg.path and Path(chg.path).suffix.lower() in LANGUAGE_BY_SUFFIX
+        and chg.path.endswith(config.source_suffixes)
+    ]
+    if syntax_changes:
+        syntax_registry = trusted_syntax_registry()
+        for side, attr in (("base", "base_blob"), ("head", "head_blob")):
+            for language in sorted({LANGUAGE_BY_SUFFIX[Path(c.path).suffix.lower()] for c in syntax_changes}):
+                pending = [
+                    (chg, getattr(chg, attr)) for chg in syntax_changes
+                    if LANGUAGE_BY_SUFFIX[Path(chg.path).suffix.lower()] == language and getattr(chg, attr) is not None
+                ]
+                if not pending or deadline.is_work_exhausted():
+                    continue
+                try:
+                    sources = tuple((chg.path, read_blob(repo, blob.blob_oid, effective_limits, deadline))
+                                    for chg, blob in pending)
+                except Exception:
+                    continue
+                request = LanguageRequest(
+                    contract_digest=policy_digest,
+                    scope_keys=tuple(chg.path for chg, _ in pending),
+                    language=language,
+                    grammar_digest=WORKER_GRAMMAR_DIGEST,
+                    capability="syntax",
+                    source_blobs=sources,
+                )
+                result = run_language(request, registry=syntax_registry, limits=effective_limits, deadline=deadline)
+                done = set(result.completed_keys)
+                for chg, _ in pending:
+                    if chg.path in done:
+                        syntax_completed.add((side, chg.path))
+
     # Every changed known source language remains requested on both present
     # sides. Unsupported structural capability cannot vanish from the contract.
     for change in chgs:
@@ -358,6 +403,12 @@ def review(
             continue
         for side, snapshot, blob in (("base", base_snap, change.base_blob), ("head", head_snap, change.head_blob)):
             if blob is None:
+                continue
+            if (side, change.path) in syntax_completed:
+                syntax_key = file_scope_key("file", snapshot.oid, blob.path_bytes, "syntax")
+                expected_scope_list.append(ScopeEntry(syntax_key, "file", snapshot.oid, "syntax",
+                    path=change.path, path_bytes=blob.path_bytes, reason="changed source checked by syntax worker"))
+                receipts_list.append(CoverageReceipt(syntax_key, policy_digest, "syntax", "complete"))
                 continue
             key = file_scope_key("file", snapshot.oid, blob.path_bytes, "python_structure")
             expected_scope_list.append(ScopeEntry(key, "file", snapshot.oid, "python_structure",

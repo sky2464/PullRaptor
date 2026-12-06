@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -254,3 +255,49 @@ def run_language(
         return validate_worker_result(request, gap)
 
     return validate_worker_result(request, raw)
+
+
+# ---------------------------------------------------------------------------
+# Trusted in-code registry for the tree-sitter syntax worker.
+#
+# The worker source is reviewed code. Its executable and grammar digests are
+# pinned here, so changing workers/tree_sitter/worker.py or its parser pins
+# requires an explicit update to these constants. If the worker, its
+# interpreter or its parser packages are unavailable, the capability is a
+# visible gap and the file keeps its unsupported_language receipt.
+# ---------------------------------------------------------------------------
+
+WORKER_GRAMMAR_DIGEST = "2c885b963c65e6223b9d3dc1a41c22d99be40b9d16c9af4e6e44b3b5d3964711"
+WORKER_EXECUTABLE_DIGEST = "39cb57f1f92c7c1caa7057ec52a0d7faa2b5068c4694d60f9cbf5abae7b1aa78"
+WORKER_RELATIVE = ("workers", "tree_sitter", "worker.py")
+# Language id per source suffix; must match LANGUAGE_BY_SUFFIX in the worker.
+LANGUAGE_BY_SUFFIX: dict[str, str] = {
+    ".ts": "javascript_typescript",
+    ".tsx": "javascript_typescript",
+    ".js": "javascript_typescript",
+    ".jsx": "javascript_typescript",
+    ".mjs": "javascript_typescript",
+    ".cjs": "javascript_typescript",
+    ".cs": "csharp",
+    ".rb": "ruby",
+}
+
+
+def trusted_syntax_registry() -> LanguageRegistry:
+    """Return the operator-owned registry holding the pinned syntax worker for each language."""
+    root = Path(__file__).resolve().parents[2]
+    worker = root.joinpath(*WORKER_RELATIVE)
+    languages = sorted(set(LANGUAGE_BY_SUFFIX.values()))
+    entries = tuple(
+        LanguageRegistryEntry(
+            language=language,
+            capability="syntax",
+            executable_argv=(sys.executable, str(worker)),
+            executable_digest=WORKER_EXECUTABLE_DIGEST,
+            grammar_digest=WORKER_GRAMMAR_DIGEST,
+            allowed_environment=(("PYTHONNOUSERSITE", "1"), ("PYTHONDONTWRITEBYTECODE", "1")),
+            worker_cwd=str(root),
+        )
+        for language in languages
+    )
+    return LanguageRegistry(entries=entries)
