@@ -1,7 +1,10 @@
-# Pinned optional parser runtime for the syntax worker (TypeScript, TSX, JavaScript, C#, Ruby).
+# Pinned optional parser runtime for the syntax worker (TypeScript, TSX, JavaScript, C#, Ruby, Swift, Bash, SQL).
 # Outside the deterministic kernel. Licenses must be recorded before registry admission.
 tree-sitter==0.25.1
 tree-sitter-typescript==0.23.2
 tree-sitter-javascript==0.25.0
 tree-sitter-c-sharp==0.24.0
 tree-sitter-ruby==0.23.1
+tree-sitter-swift==0.7.4
+tree-sitter-bash==0.25.1
+tree-sitter-sql==0.3.13
