@@ -247,6 +247,17 @@ def resolve_context(
                     if p in (file_cand, pkg_cand) or p.endswith("/" + file_cand) or p.endswith("/" + pkg_cand)
                 ]
 
+            namespace_dir = False
+            if not matches and level == 0 and canonical:
+                # Implicit namespace package at the repository root (a directory of modules with no
+                # __init__.py): `import scripts.tool` or `from scripts import tool`.
+                dotted = raw_mod.replace(".", "/")
+                exact = [p for p in py_blobs if p in (dotted + ".py", dotted + "/__init__.py")]
+                if len(exact) == 1:
+                    matches = exact
+                elif not exact and any(p.startswith(canonical + "/") for p in py_blobs):
+                    namespace_dir = True
+
             if len(matches) > 1:
                 resolved_imports.append({
                     "raw": raw_mod,
@@ -270,6 +281,13 @@ def resolve_context(
                     "canonical": canonical,
                     "kind": "repo",
                     "target_path": matches[0],
+                })
+            elif namespace_dir:
+                resolved_imports.append({
+                    "raw": raw_mod,
+                    "canonical": canonical,
+                    "kind": "repo",
+                    "target_path": None,
                 })
             elif canonical in stdlib_modules:
                 resolved_imports.append({

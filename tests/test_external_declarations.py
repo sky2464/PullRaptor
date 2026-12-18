@@ -8,13 +8,14 @@ from pullraptor.models import BlobRef, Deadline, Limits, Snapshot
 from pullraptor.python_facts import bind_facts, extract_python, resolve_context
 
 
-def _resolve(code: bytes, declared: frozenset[str]):
+def _resolve(code: bytes, declared: frozenset[str], extra_paths: tuple[str, ...] = ()):
     limits = Limits()
     res = extract_python(code, limits, Deadline(started_at=time.monotonic(), duration_seconds=30.0))
     facts = res.content
     assert facts is not None
     blob = BlobRef(path="app.py", path_bytes=b"app.py", mode="100644", blob_oid="123", size=len(code))
-    snap = Snapshot(oid="snap1", blobs=(blob,))
+    extras = tuple(BlobRef(path=p, path_bytes=p.encode(), mode="100644", blob_oid="9", size=1) for p in extra_paths)
+    snap = Snapshot(oid="snap1", blobs=(blob, *extras))
     bound = bind_facts(facts, code, snap, "app.py", "head")
     return resolve_context((bound,), snap, declared)
 
@@ -58,6 +59,17 @@ class ExternalImportResolutionTests(unittest.TestCase):
 
     def test_declaration_covers_only_its_top_level_name(self) -> None:
         _, diags = _resolve(b"import tree_sitter_javascript\n", frozenset({"tree_sitter"}))
+        self.assertTrue(any(d.code == "IMPORT_UNRESOLVED" for d in diags))
+
+    def test_root_namespace_package_resolves_to_repo(self) -> None:
+        paths = ("scripts/tool.py",)
+        for code in (b"from scripts.tool import f\n", b"import scripts.tool\n", b"from scripts import tool\n"):
+            resolved, diags = _resolve(code, frozenset(), paths)
+            self.assertEqual([d.code for d in diags], [], code)
+            self.assertEqual(resolved[0].resolved_imports[0]["kind"], "repo")
+
+    def test_missing_namespace_member_directory_is_not_invented(self) -> None:
+        _, diags = _resolve(b"import other.tool\n", frozenset(), ("scripts/tool.py",))
         self.assertTrue(any(d.code == "IMPORT_UNRESOLVED" for d in diags))
 
 
