@@ -18,14 +18,9 @@ Its promise is simple: **show what changed, what may break, why a finding deserv
 
 ## Usage
 
-Run PullRaptor directly via Python 3.12:
+Run PullRaptor directly via Python 3.12. The beta reviews exact Git revisions with `--base` and `--head`:
 
-# Review uncommitted working tree changes against HEAD
-python3.12 -m pullraptor --workdir
-
-# Review staged index changes against HEAD
-python3.12 -m pullraptor --staged
-
+```bash
 # Markdown review of current HEAD against main
 python3.12 -m pullraptor --base main --head HEAD
 
@@ -37,10 +32,9 @@ python3.12 -m pullraptor --base main --head HEAD --format sarif
 
 # Explicit diff-only profile (bypasses semantic analysis)
 python3.12 -m pullraptor --base main --head HEAD --profile diff
-
-# Publish review report to GitHub PR with drift validation and comment idempotency
-pullraptor-publish --report report.json --repo-slug owner/repo --pr 42
 ```
+
+`--staged`, `--workdir` and `--include-untracked` (local snapshot review), the MCP server, publishing (`pullraptor-publish`) and AI endpoints are not part of the 0.1 beta. The CLI refuses them unless the development override `PULLRAPTOR_DEV_OVERRIDE=1` is set. See [docs/releases/beta-0.1-notes.md](docs/releases/beta-0.1-notes.md).
 
 ### Running via Docker
 
